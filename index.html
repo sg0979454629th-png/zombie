@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Zombie Airdrop Survival+</title>
+<style>
+  body{margin:0;background:#111;overflow:hidden;font-family:sans-serif}
+  canvas{background:#1a1a1a;display:block;margin:0 auto}
+  #ui{position:fixed;top:10px;left:50%;transform:translateX(-50%);color:#fff;text-align:center}
+  button{padding:6px 12px;margin:4px;border-radius:6px;border:none;cursor:pointer}
+</style>
+</head>
+<body>
+<div id="ui">
+  WASD = เดิน | เมาส์ = เล็ง | คลิก = ยิง<br>
+  <button onclick="toggleAI()">🤖 AI ยิงอัตโนมัติ: <span id="aiText">OFF</span></button>
+</div>
+<canvas id="game" width="900" height="600"></canvas>
+
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+
+// ====== พื้นที่เล่น ======
+const arena = { x:100, y:80, w:700, h:440 };
+
+// ====== ระบบปืน ======
+const GUNS = {
+  pistol:  {name:'Pistol',  fireRate:400, speed:7,  dmg:1, color:'#ffd54f'},
+  rifle:   {name:'Rifle',   fireRate:120, speed:9,  dmg:1, color:'#ffab40'},
+  shotgun: {name:'Shotgun', fireRate:700, speed:6,  dmg:1, pellets:5, spread:0.4, color:'#ff7043'},
+  sniper:  {name:'Sniper',  fireRate:900, speed:14, dmg:3, color:'#80d8ff'}
+};
+
+// ====== ผู้เล่น ======
+const player = {
+  x: arena.x + arena.w/2,
+  y: arena.y + arena.h/2,
+  r: 14,
+  speed: 3,
+  hp: 100,
+  gun: GUNS.pistol, // เริ่มเกมมีปืน
+  lastShot: 0
+};
+
+// ====== AI ยิง ======
+let aiEnabled = false;
+function toggleAI(){
+  aiEnabled = !aiEnabled;
+  document.getElementById('aiText').textContent = aiEnabled ? 'ON' : 'OFF';
+}
+
+// ====== เมาส์ ======
+const mouse = { x:0, y:0 };
+canvas.addEventListener('mousemove', e=>{
+  const rect = canvas.getBoundingClientRect();
+  mouse.x = e.clientX - rect.left;
+  mouse.y = e.clientY - rect.top;
+});
+
+// ====== คีย์ ======
+const keys = {};
+window.addEventListener('keydown', e=> keys[e.key.toLowerCase()] = true);
+window.addEventListener('keyup', e=> keys[e.key.toLowerCase()] = false);
+
+// ====== กระสุน ======
+const bullets = [];
+
+function shootAt(tx,ty){
+  const now = Date.now();
+  if(now - player.lastShot < player.gun.fireRate) return;
+  player.lastShot = now;
+
+  const baseAng = Math.atan2(ty - player.y, tx - player.x);
+
+  if(player.gun.pellets){
+    for(let i=0;i<player.gun.pellets;i++){
+      const ang = baseAng + (Math.random()-0.5)*player.gun.spread;
+      bullets.push(makeBullet(ang));
+    }
+  }else{
+    bullets.push(makeBullet(baseAng));
+  }
+}
+
+function makeBullet(ang){
+  return {
+    x: player.x,
+    y: player.y,
+    vx: Math.cos(ang)*player.gun.speed,
+    vy: Math.sin(ang)*player.gun.speed,
+    r:4,
+    dmg: player.gun.dmg,
+    color: player.gun.color
+  };
+}
+
+canvas.addEventListener('mousedown', ()=> shootAt(mouse.x,mouse.y));
+
+// ====== ซอมบี้หลายประเภท ======
+const ZOMBIE_TYPES = {
+  normal: {r:12, speed:1.2, hp:3,  color:'#e53935'},
+  fast:   {r:10, speed:2.2, hp:2,  color:'#ff1744'},
+  tank:   {r:18, speed:0.6, hp:10, color:'#8e24aa'}
+};
+
+const zombies = [];
+function spawnZombie(){
+  const types = Object.keys(ZOMBIE_TYPES);
+  const t = ZOMBIE_TYPES[types[Math.floor(Math.random()*types.length)]];
+
+  const side = Math.floor(Math.random()*4);
+  let x,y;
+  if(side===0){ x=arena.x; y=Math.random()*arena.h+arena.y; }
+  if(side===1){ x=arena.x+arena.w; y=Math.random()*arena.h+arena.y; }
+  if(side===2){ x=Math.random()*arena.w+arena.x; y=arena.y; }
+  if(side===3){ x=Math.random()*arena.w+arena.x; y=arena.y+arena.h; }
+
+  zombies.push({x,y,...t});
+}
+setInterval(spawnZombie, 1200);
+
+// ====== แอร์ดรอปสุ่มของ ======
+const airdrops = [];
+const LOOTS = [
+  {type:'gun', gun:GUNS.pistol},
+  {type:'gun', gun:GUNS.rifle},
+  {type:'gun', gun:GUNS.shotgun},
+  {type:'gun', gun:GUNS.sniper},
+  {type:'heal', value:25}
+];
+
+function spawnAirdrop(){
+  const x = Math.random()*arena.w + arena.x;
+  const y = Math.random()*arena.h + arena.y;
+  const loot = LOOTS[Math.floor(Math.random()*LOOTS.length)];
+  airdrops.push({x,y,size:24,loot});
+}
+setInterval(spawnAirdrop, 7000);
+
+// ====== ช่วยคำนวณ ======
+function clamp(v,min,max){ return Math.max(min,Math.min(max,v)); }
+function dist(a,b){ return Math.hypot(a.x-b.x, a.y-b.y); }
+
+// ====== AI หาเป้าใกล้สุด ======
+function getNearestZombie(){
+  let best=null, bestD=Infinity;
+  zombies.forEach(z=>{
+    const d = dist(z,player);
+    if(d<bestD){bestD=d;best=z;}
+  });
+  return best;
+}
+
+// ====== อัปเดต ======
+function update(){
+  // เดิน
+  let dx=0, dy=0;
+  if(keys['w']) dy -= player.speed;
+  if(keys['s']) dy += player.speed;
+  if(keys['a']) dx -= player.speed;
+  if(keys['d']) dx += player.speed;
+
+  player.x = clamp(player.x + dx, arena.x+player.r, arena.x+arena.w-player.r);
+  player.y = clamp(player.y + dy, arena.y+player.r, arena.y+arena.h-player.r);
+
+  // AI ยิง
+  if(aiEnabled){
+    const target = getNearestZombie();
+    if(target) shootAt(target.x, target.y);
+  }
+
+  // กระสุน
+  bullets.forEach(b=>{ b.x+=b.vx; b.y+=b.vy; });
+  for(let i=bullets.length-1;i>=0;i--){
+    const b = bullets[i];
+    if(b.x<0||b.x>canvas.width||b.y<0||b.y>canvas.height) bullets.splice(i,1);
+  }
+
+  // ซอมบี้เดิน
+  zombies.forEach(z=>{
+    const ang = Math.atan2(player.y-z.y, player.x-z.x);
+    z.x += Math.cos(ang)*z.speed;
+    z.y += Math.sin(ang)*z.speed;
+    if(dist(z,player) < z.r + player.r) player.hp -= 0.1;
+  });
+
+  // กระสุนชนซอมบี้
+  for(let zi=zombies.length-1; zi>=0; zi--){
+    const z = zombies[zi];
+    for(let bi=bullets.length-1; bi>=0; bi--){
+      const b = bullets[bi];
+      if(dist(z,b) < z.r + b.r){
+        z.hp -= b.dmg;
+        bullets.splice(bi,1);
+        if(z.hp<=0) zombies.splice(zi,1);
+        break;
+      }
+    }
+  }
+
+  // เก็บแอร์ดรอป
+  for(let i=airdrops.length-1;i>=0;i--){
+    const a = airdrops[i];
+    if(Math.abs(player.x-a.x)<20 && Math.abs(player.y-a.y)<20){
+      if(a.loot.type==='gun') player.gun = a.loot.gun;
+      if(a.loot.type==='heal') player.hp = Math.min(100, player.hp + a.loot.value);
+      airdrops.splice(i,1);
+    }
+  }
+}
+
+// ====== วาด ======
+function draw(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+
+  // กรอบ
+  ctx.strokeStyle = '#555';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(arena.x, arena.y, arena.w, arena.h);
+
+  // ผู้เล่น
+  ctx.fillStyle = '#4caf50';
+  ctx.beginPath(); ctx.arc(player.x,player.y,player.r,0,Math.PI*2); ctx.fill();
+
+  // เส้นเล็ง
+  const ang = Math.atan2(mouse.y-player.y, mouse.x-player.x);
+  ctx.strokeStyle='#fff';
+  ctx.beginPath();
+  ctx.moveTo(player.x,player.y);
+  ctx.lineTo(player.x+Math.cos(ang)*22, player.y+Math.sin(ang)*22);
+  ctx.stroke();
+
+  // กระสุน
+  bullets.forEach(b=>{
+    ctx.fillStyle=b.color;
+    ctx.beginPath(); ctx.arc(b.x,b.y,b.r,0,Math.PI*2); ctx.fill();
+  });
+
+  // ซอมบี้
+  zombies.forEach(z=>{
+    ctx.fillStyle=z.color;
+    ctx.beginPath(); ctx.arc(z.x,z.y,z.r,0,Math.PI*2); ctx.fill();
+  });
+
+  // แอร์ดรอป
+  airdrops.forEach(a=>{
+    ctx.fillStyle='#00e5ff';
+    ctx.fillRect(a.x-a.size/2, a.y-a.size/2, a.size, a.size);
+
+    ctx.fillStyle='#fff';
+    ctx.font='12px sans-serif';
+    if(a.loot.type==='gun') ctx.fillText(a.loot.gun.name, a.x-20, a.y-18);
+    if(a.loot.type==='heal') ctx.fillText('MEDKIT', a.x-22, a.y-18);
+  });
+
+  // UI
+  ctx.fillStyle='#fff';
+  ctx.font='14px sans-serif';
+  ctx.fillText('HP: '+Math.floor(player.hp), 20, 30);
+  ctx.fillText('Gun: '+player.gun.name, 20, 50);
+}
+
+// ====== เกมลูป ======
+function loop(){
+  update();
+  draw();
+  requestAnimationFrame(loop);
+}
+loop();
+</script>
+</body>
+</html>
